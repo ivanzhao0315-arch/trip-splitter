@@ -1,1 +1,8 @@
-export { parseExpenseText } from '../../src/domain/aiParser.js';
+export {
+  getLocalCalendarParts,
+  isValidCalendarDate,
+  parseExpenseText,
+  parseExplicitTimezoneOffsetMinutes,
+  repairSwappedTwoDigitYear,
+  toIsoAtLocalTime,
+} from '../../src/domain/aiParser.js';

@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 
-const { discardAiDraft } = await import('../aiDraftService');
+const { createAiDraft, discardAiDraft } = await import('../aiDraftService');
 
 function createMockSupabase() {
   const updates = [];
@@ -76,5 +76,26 @@ describe('AI draft service', () => {
       aiDraftId: 'draft-1',
       supabase,
     })).rejects.toThrow('failed');
+  });
+
+  it('forwards client reference timestamp and timezone offset when creating AI drafts', async () => {
+    let sentFormData = null;
+    vi.stubGlobal('fetch', vi.fn(async (_url, options) => {
+      sentFormData = options.body;
+      return new Response(JSON.stringify({ status: 'draft', draft: { amount: 10 } }), { status: 200 });
+    }));
+
+    await createAiDraft({
+      projectId: 'project-1',
+      sourceType: 'photo',
+      clientNow: '2026-12-13T19:52:00.000Z',
+      clientTimeZone: 'Asia/Yerevan',
+      clientTimezoneOffsetMinutes: -240,
+    });
+
+    expect(sentFormData.get('clientNow')).toBe('2026-12-13T19:52:00.000Z');
+    expect(sentFormData.get('clientTimeZone')).toBe('Asia/Yerevan');
+    expect(sentFormData.get('clientTimezoneOffsetMinutes')).toBe('-240');
+    vi.unstubAllGlobals();
   });
 });

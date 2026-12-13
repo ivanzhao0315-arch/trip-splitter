@@ -271,4 +271,129 @@ describe('ai draft endpoint', () => {
       confidence: 0.91,
     });
   });
+
+  it('converts receipt wall-clock timestamps using client timezone offset and repairs swapped DD.MM.YY years', async () => {
+    vi.stubEnv('OPENAI_API_KEY', 'test-key');
+    disableSupabasePersistence();
+    vi.stubGlobal('fetch', vi.fn(async (_url, options) => {
+      const body = JSON.parse(options.body);
+      const prompt = body.input[0].content[0].text;
+
+      expect(prompt).toContain('2026-08-29 12:55');
+      expect(prompt).toContain('UTC+04:00');
+      expect(prompt).toContain('DD.MM.YY');
+
+      return new Response(JSON.stringify({
+        output_text: JSON.stringify({
+          amount: 5400,
+          currency: 'AMD',
+          description: '超市购物',
+          category: '购物',
+          payerName: '',
+          participantNames: [],
+          confidence: 0.92,
+          // Simulates LLM misreading "29.08.26 12:54" as 2029-08-26 and appending fake Z
+          createdAt: '2029-08-26T12:54:00Z',
+        }),
+      }), { status: 200 });
+    }));
+
+    const formData = new FormData();
+    formData.set('projectId', 'project-1');
+    formData.set('sourceType', 'photo');
+    formData.set('clientNow', '2026-08-29T08:55:48.417Z');
+    formData.set('clientTimeZone', 'Asia/Yerevan');
+    formData.set('clientTimezoneOffsetMinutes', '-240');
+    formData.set('file', new File(['fake-receipt'], 'receipt.jpg', { type: 'image/jpeg' }));
+
+    const response = await postAiDraft(formData);
+    const payload = await response.json();
+
+    expect(response.status).toBe(200);
+    expect(payload.draft.createdAt).toBe('2026-08-29T08:54:00.000Z');
+  });
+
+  it('interprets timezone-less local receipt time in client timezone so evening bills do not roll to next day', async () => {
+    vi.stubEnv('OPENAI_API_KEY', 'test-key');
+    disableSupabasePersistence();
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({
+      output_text: JSON.stringify({
+        amount: 3200,
+        currency: 'AMD',
+        description: '购物小票',
+        category: '购物',
+        payerName: '',
+        participantNames: [],
+        confidence: 0.95,
+        createdAt: '2026-06-21T20:52:00',
+      }),
+    }), { status: 200 })));
+
+    const formData = new FormData();
+    formData.set('projectId', 'project-1');
+    formData.set('sourceType', 'photo');
+    formData.set('clientNow', '2026-06-21T16:54:06.683Z');
+    formData.set('clientTimeZone', 'Asia/Yerevan');
+    formData.set('clientTimezoneOffsetMinutes', '-240');
+    formData.set('file', new File(['fake-receipt'], 'receipt.jpg', { type: 'image/jpeg' }));
+
+    const response = await postAiDraft(formData);
+    const payload = await response.json();
+
+    expect(response.status).toBe(200);
+    expect(payload.draft.createdAt).toBe('2026-06-21T16:52:00.000Z');
+  });
+
+  it('handles UTC+0 (offset 0), half-hour offsets (-330), and colon-less timezone suffixes (+0400)', async () => {
+    vi.stubEnv('OPENAI_API_KEY', 'test-key');
+    disableSupabasePersistence();
+
+    // 1) London UTC+0 (offset 0) must not drop 0 as falsy
+    vi.stubGlobal('fetch', vi.fn(async (_url, options) => {
+      const prompt = JSON.parse(options.body).input[0].content[0].text;
+      expect(prompt).toContain('UTC+00:00');
+      return new Response(JSON.stringify({
+        output_text: JSON.stringify({
+          amount: 15,
+          currency: 'GBP',
+          description: 'Lunch',
+          category: '餐饮',
+          payerName: '',
+          participantNames: [],
+          confidence: 0.9,
+          createdAt: '2026-12-13T13:20:00',
+        }),
+      }), { status: 200 });
+    }));
+
+    const fdZero = new FormData();
+    fdZero.set('projectId', 'project-1');
+    fdZero.set('sourceType', 'photo');
+    fdZero.set('clientNow', '2026-12-13T13:25:00.000Z');
+    fdZero.set('clientTimezoneOffsetMinutes', '0');
+    fdZero.set('file', new File(['x'], 'uk.jpg', { type: 'image/jpeg' }));
+    expect((await (await postAiDraft(fdZero)).json()).draft.createdAt).toBe('2026-12-13T13:20:00.000Z');
+
+    // 2) Half-hour offset (-330 = UTC+05:30) and colon-less +0400 suffix
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({
+      output_text: JSON.stringify({
+        amount: 20,
+        currency: 'USD',
+        description: 'Taxi',
+        category: '交通',
+        payerName: '',
+        participantNames: [],
+        confidence: 0.9,
+        createdAt: '2026-12-13T16:05:00+0400',
+      }),
+    }), { status: 200 })));
+
+    const fdHalf = new FormData();
+    fdHalf.set('projectId', 'project-1');
+    fdHalf.set('sourceType', 'text');
+    fdHalf.set('text', 'Taxi $20');
+    fdHalf.set('clientNow', '2026-12-13T12:10:00.000Z');
+    fdHalf.set('clientTimezoneOffsetMinutes', '-330');
+    expect((await (await postAiDraft(fdHalf)).json()).draft.createdAt).toBe('2026-12-13T12:05:00.000Z');
+  });
 });

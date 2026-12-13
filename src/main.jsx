@@ -878,7 +878,15 @@ function ProjectHome({
               const splitLabel = displayMoney(splitMinor);
               const payerLabel = `${memberName(memberById.get(expense.payer_member_id))}支付`;
               const splitMetaLabel = `${expense.participant_member_ids.length}人平分 · 每人约 ${splitLabel}`;
-              const createdAtLabel = new Date(expense.created_at).toLocaleString('zh-CN', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' });
+              const expenseDate = new Date(expense.created_at);
+              const showExpenseYear = !Number.isNaN(expenseDate.getTime()) && expenseDate.getFullYear() !== new Date().getFullYear();
+              const createdAtLabel = expenseDate.toLocaleString('zh-CN', {
+                ...(showExpenseYear ? { year: 'numeric' } : {}),
+                month: 'numeric',
+                day: 'numeric',
+                hour: '2-digit',
+                minute: '2-digit',
+              });
               const participantNames = expense.participant_member_ids
                 .map((memberId) => memberName(memberById.get(memberId)))
                 .join('、');
